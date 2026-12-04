@@ -1,8 +1,14 @@
 # Supabase's free plan pauses a project that gets too little activity over a
-# week. Its docs ask for "a few user requests to the database each day", so
-# this touches each project twice a day, school holidays included, in two ways:
+# week. Its docs ask for "a few user requests to the database each day".
 #
-#   - one read through Supabase's API (the activity the docs name), and
+# Annora itself barely shows up there: it reads the database through the
+# connection pooler and checks sign-ins locally, so Supabase's API sees almost
+# none of the daily use. Twice a day wasn't enough (both projects got a pause
+# warning in December 2026, with every run green), so this touches each
+# project every two hours, school holidays included, in three ways:
+#
+#   - two reads through Supabase's data API (the activity the docs name),
+#   - one call to its sign-in service, and
 #   - one read on the database itself, through the connection pooler.
 #
 # Neither returns any data or writes anything. Each project needs two
@@ -20,7 +26,7 @@ name: Keep Supabase awake
 
 on:
   schedule:
-    - cron: "17 9,21 * * *" # twice a day, 06:17 and 18:17 in Argentina
+    - cron: "17 */2 * * *" # every two hours, at :17
   workflow_dispatch:
 
 permissions: {}
@@ -55,6 +61,21 @@ jobs:
             --write-out '\nHTTP %{http_code}\n' \
             --header "apikey: $KEY" \
             "${{ matrix.url }}/rest/v1/schools?select=id&limit=1"
+          curl --silent --show-error --fail-with-body --max-time 30 \
+            --write-out '\nHTTP %{http_code}\n' \
+            --header "apikey: $KEY" \
+            "${{ matrix.url }}/rest/v1/classes?select=id&limit=1"
+
+      - name: Call the ${{ matrix.name }} sign-in service
+        if: ${{ !cancelled() }}
+        env:
+          KEY: ${{ secrets[matrix.key_secret] }}
+        run: |
+          # The public settings of sign-in: no account is touched.
+          curl --silent --show-error --fail --max-time 30 --output /dev/null \
+            --write-out 'HTTP %{http_code}\n' \
+            --header "apikey: $KEY" \
+            "${{ matrix.url }}/auth/v1/settings"
 
       - name: Read from the ${{ matrix.name }} database
         if: ${{ !cancelled() }}
